@@ -1,0 +1,49 @@
+[gd_scene load_steps=10 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Main.cs" id="1_main"]
+[ext_resource type="Script" path="res://Scripts/World/OrganicCityGenerator.cs" id="2_gen"]
+[ext_resource type="Script" path="res://Scripts/Horde/HordeManager.cs" id="3_horde"]
+[ext_resource type="Script" path="res://Scripts/Gameplay/CameraController.cs" id="4_cam"]
+[ext_resource type="Script" path="res://Scripts/Gameplay/FxLayer.cs" id="5_fx"]
+[ext_resource type="Script" path="res://Scripts/Gameplay/SquadController.cs" id="6_squad"]
+[ext_resource type="Script" path="res://Scripts/Gameplay/BuildManager.cs" id="7_build"]
+[ext_resource type="Script" path="res://Scripts/UI/Hud.cs" id="8_hud"]
+[ext_resource type="PackedScene" path="res://Scenes/Soldier.tscn" id="9_soldier"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1_main")
+SoldierScene = ExtResource("9_soldier")
+
+[node name="Night" type="CanvasModulate" parent="."]
+color = Color(0.0313726, 0.0470588, 0.0784314, 1)
+
+[node name="World" type="Node2D" parent="."]
+
+[node name="Generator" type="Node" parent="."]
+script = ExtResource("2_gen")
+
+[node name="Horde" type="Node2D" parent="."]
+script = ExtResource("3_horde")
+
+[node name="Camera" type="Camera2D" parent="."]
+script = ExtResource("4_cam")
+
+[node name="Overlay" type="CanvasLayer" parent="."]
+layer = 1
+follow_viewport_enabled = true
+
+[node name="Fx" type="Node2D" parent="Overlay"]
+script = ExtResource("5_fx")
+
+[node name="Squad" type="Node2D" parent="Overlay"]
+script = ExtResource("6_squad")
+
+[node name="Build" type="Node2D" parent="Overlay"]
+script = ExtResource("7_build")
+
+[node name="Rain" type="CanvasLayer" parent="."]
+layer = 2
+
+[node name="HUD" type="CanvasLayer" parent="."]
+layer = 10
+script = ExtResource("8_hud")

@@ -1,0 +1,38 @@
+; Engine configuration file.
+config_version=5
+
+[application]
+
+config/name="Ketchup - Dead City"
+config/description="Prototype de survie zombie tactique 2D (C#)."
+run/main_scene="res://Scenes/Main.tscn"
+config/features=PackedStringArray("4.7", "C#", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=640
+window/size/viewport_height=360
+window/size/window_width_override=1280
+window/size/window_height_override=720
+window/stretch/mode="canvas_items"
+window/stretch/scale_mode="integer"
+window/vsync/vsync_mode=1
+
+[dotnet]
+
+project/assembly_name="Ketchup"
+
+[gui]
+
+theme/default_font_antialiasing=0
+theme/default_font_hinting=2
+
+[physics]
+
+common/physics_ticks_per_second=60
+
+[rendering]
+
+textures/canvas_textures/default_texture_filter=0
+2d/shadow_atlas/size=4096
+environment/defaults/default_clear_color=Color(0, 0, 0, 1)
