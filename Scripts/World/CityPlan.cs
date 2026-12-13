@@ -76,6 +76,8 @@ public sealed class BuildingInfo
     public Vector2I RampDir;
     /// <summary>Longueur et largeur de la rampe, en cellules.</summary>
     public int RampLen, RampWidth;
+    /// <summary>Coin nord-ouest de la cabine d'ascenseur (2 x 2 cellules, à tous les niveaux), ou (−1, −1) s'il n'y en a pas.</summary>
+    public Vector2I Cabin = new(-1, -1);
     public string Name => Type switch
     {
         BuildingType.Hospital => "Hôpital",

@@ -838,6 +838,73 @@ public static class PropCatalog
             c.VLine(15, y0 + 1, y1 - 1, steel.Lightened(0.25f));
             c.Rect(6, y1 + 1, 10, 2, new Color(0.1f, 0.1f, 0.11f, 0.7f));           // dessous du tablier, dans l'ombre
         }, blocks: false);
+        // Cabine d'ascenseur, vue en coupe : plancher (dalles à pastilles, seuil d'alu), paroi du fond (miroir, main
+        // courante, platine de boutons, afficheur) et vantail de porte coulissant, vu à hauteur de plinthe.
+        Def("lift_floor", 2, 2, 0, (c, w, h) =>
+        {
+            Color wall = new(0.36f, 0.37f, 0.41f), rubber = new(0.33f, 0.31f, 0.29f);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    if (x < 3 || x > w - 4) { c.Set(x, y, x == 2 || x == w - 3 ? wall.Darkened(0.45f) : x == 0 || x == w - 1 ? wall.Darkened(0.2f) : wall.Lightened(0.3f)); continue; } // parois latérales, vues par la tranche
+                    float d = new Vector2((x - 15.5f) / 14f, (y - 14f) / 15f).Length();
+                    var col = rubber.Lightened(Mathf.Clamp(0.22f * (1f - d), 0f, 0.22f));
+                    if (x % 3 == 0 && y % 3 == 1) col = col.Lightened(0.16f);       // pastilles antidérapantes
+                    if (y < 3) col = col.Darkened(0.35f - y * 0.1f);                // pied de la paroi du fond
+                    if (x == 3 || x == w - 4) col = col.Darkened(0.3f);
+                    c.Set(x, y, col);
+                }
+            c.Ellipse(15.5f, 14f, 9f, 8f, new Color(1f, 0.88f, 0.65f, 0.07f));      // halo du plafonnier
+            for (int x = 3; x <= w - 4; x++)                                         // seuil rainuré
+            {
+                c.Set(x, h - 4, new Color(0.08f, 0.08f, 0.09f));
+                for (int y = h - 3; y < h; y++) c.Set(x, y, x % 2 == 0 ? new Color(0.66f, 0.67f, 0.70f) : new Color(0.48f, 0.49f, 0.53f));
+            }
+        }, blocks: false, floor: true);
+        Def("lift_back", 2, 1, 8, (c, w, h) =>
+        {
+            Color steel = new(0.56f, 0.58f, 0.62f), brass = new(0.80f, 0.63f, 0.30f);
+            for (int y = 2; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    var col = steel.Darkened(Rng.Hash01(x, 3, 47) * 0.08f);         // acier brossé, fil vertical
+                    if (x < 2 || x > w - 3) col = steel.Darkened(0.38f);
+                    if (y >= h - 4) col = col.Darkened(0.28f);                      // plinthe
+                    c.Set(x, y, col);
+                }
+            c.HLine(0, w - 1, 2, steel.Lightened(0.3f)); c.HLine(0, w - 1, 3, steel.Darkened(0.5f));
+            for (int y = 5; y <= 14; y++)                                           // miroir
+                for (int x = 3; x <= 19; x++)
+                {
+                    float g = (y - 5) / 9f;
+                    var col = new Color(0.46f - 0.14f * g, 0.57f - 0.16f * g, 0.66f - 0.16f * g);
+                    if ((x + y) % 9 == 0 || (x + y) % 9 == 1 && y < 10) col = col.Lightened(0.35f);
+                    c.Set(x, y, col);
+                }
+            c.RectOutline(2, 4, 19, 12, steel.Darkened(0.55f));
+            c.HLine(3, 19, 17, brass); c.HLine(3, 19, 18, new Color(0, 0, 0, 0.45f)); // main courante
+            c.Set(3, 18, brass.Darkened(0.3f)); c.Set(19, 18, brass.Darkened(0.3f));
+            c.Rect(22, 3, 9, 7, new Color(0.03f, 0.03f, 0.04f));                    // afficheur d'étage
+            c.RectOutline(21, 2, 11, 9, steel.Darkened(0.5f));
+            c.Rect(23, 11, 7, 10, new Color(0.13f, 0.13f, 0.15f));                  // platine de boutons
+            for (int i = 0; i < 4; i++)
+            {
+                c.Set(24, 12 + i * 2, new Color(0.75f, 0.75f, 0.72f)); c.Set(26, 12 + i * 2, new Color(0.75f, 0.75f, 0.72f));
+                c.Set(28, 12 + i * 2, i == 1 ? new Color(1f, 0.7f, 0.2f) : new Color(0.75f, 0.75f, 0.72f));
+            }
+            c.Set(26, 20, new Color(0.9f, 0.2f, 0.15f));                            // arrêt d'urgence
+        }, blocks: false);
+        Def("lift_door", 1, 1, 8, (c, w, h) =>
+        {
+            Color steel = new(0.36f, 0.38f, 0.42f);
+            for (int x = 0; x < 16; x++)
+            {
+                for (int y = h - 8; y < h - 6; y++) c.Set(x, y, steel.Lightened(0.25f));           // chant supérieur
+                for (int y = h - 6; y < h; y++) c.Set(x, y, x % 5 == 2 ? steel.Darkened(0.25f) : steel.Darkened((y - h + 6) * 0.04f));
+            }
+            for (int y = h - 8; y < h; y++) { c.Set(15, y, new Color(0.05f, 0.05f, 0.06f)); c.Set(14, y, steel.Lightened(0.35f)); } // joint
+            c.HLine(0, 15, h - 1, steel.Darkened(0.55f));
+        }, blocks: false);
         Def("parapet", 1, 1, 9, (c, w, h) =>
         {   // muret de béton bordant la trémie
             c.Rect(0, h - 7, 16, 2, Shadow);

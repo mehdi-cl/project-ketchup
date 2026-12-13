@@ -1260,6 +1260,15 @@ public sealed class BuildingGenerator
             }
             for (int x = _cx + 1; x <= _cx + 3; x++) P.Reserved[P.Idx(x + _x0, (even ? _cy + 4 : _cy + 1) + _y0, _lvl)] = true;
             if (_cabin)
+            {
+                // L'intérieur de la cabine : plancher, paroi du fond contre le mur de gaine, plafonnier.
+                var cab = new Vector2I(_cx + 5 + _x0, _cy + 3 + _y0);
+                info.Cabin = cab;
+                P.Props.Add(new PropSpec { Id = "lift_floor", Cell = cab, Level = _lvl });
+                P.Props.Add(new PropSpec { Id = "lift_back", Cell = cab, Level = _lvl, Jitter = new Vector2(0, -15) });
+                P.Lights.Add(new LightSpec { Pos = new Vector2(cab.X * 16 + 16, cab.Y * 16 + 14), Level = _lvl, Color = new Color(1f, 0.9f, 0.72f), Energy = 0.95f, Radius = 46f });
+            }
+            if (_cabin)
                 for (int y = _cy + 3; y <= _cy + 4; y++)
                     for (int x = _cx + 5; x <= _cx + 6; x++)
                     {

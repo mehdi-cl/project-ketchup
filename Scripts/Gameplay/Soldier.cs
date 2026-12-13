@@ -206,6 +206,14 @@ public partial class Soldier : CharacterBody2D
         _fireCd -= dt; _scanT -= dt; _noiseT -= dt; _hurtT -= dt; _lootT -= dt;
         _heat = Mathf.Max(0f, _heat - dt * Mathf.DegToRad(12f));
 
+        if (Ride != null)
+        {
+            // Dans la cabine en marche : on peut viser et tirer, pas se déplacer. La hauteur est donnée par la cabine.
+            if (IsPlayer) { UpdatePlayerAim(dt); UpdatePlayerCombat(dt); } else { UpdateAim(dt); UpdateCombat(dt); }
+            Velocity = Vector2.Zero;
+            UpdateVisual(dt);
+            return;
+        }
         if (IsPlayer)
         {
             UpdatePlayerAim(dt);
@@ -351,7 +359,10 @@ public partial class Soldier : CharacterBody2D
 
     /// <summary>Hauteur gagnée sur la volée en cours, en pixels, par rapport au plancher de son étage (négative quand il
     /// est encore sous le palier d'arrivée). Sert à dessiner le soldat à sa vraie hauteur et à faire suivre la vue.</summary>
-    public float StairLift { get; private set; }
+    public float StairLift { get; set; }
+
+    /// <summary>Cabine d'ascenseur en marche qui transporte ce soldat (null sinon).</summary>
+    public LiftCar Ride;
 
     /// <summary>
     /// Escalier gravi à pied : la position le long de la volée donne la hauteur. À mi-volée le soldat passe à l'étage
@@ -391,6 +402,7 @@ public partial class Soldier : CharacterBody2D
     {
         var c = GameConst.ToCell(GlobalPosition);
         if (G.Flight[G.Idx(c.X, c.Y, Level)] != 0) return false;
+        if (LiftCar.CabinAt(c) != null) { _path.Clear(); _pathIdx = 0; return LiftCar.Press(this, up ? 1 : -1); } // ascenseur : un vrai trajet
         int target = up ? GameConst.Above(Level) : GameConst.Below(Level);
         bool ok = up ? G.HasStairUp(c.X, c.Y, Level) : G.HasStairDown(c.X, c.Y, Level);
         if (!ok || target < 0) return false;
@@ -405,6 +417,8 @@ public partial class Soldier : CharacterBody2D
     {
         var c = GameConst.ToCell(GlobalPosition);
         if (G.Flight[G.Idx(c.X, c.Y, Level)] != 0) return "";
+        var lift = LiftCar.Hint(this);
+        if (lift != null) return lift;
         bool up = G.HasStairUp(c.X, c.Y, Level), down = G.HasStairDown(c.X, c.Y, Level);
         if (up && down) return "E : monter   A : descendre";
         if (up) return "E : monter";
@@ -444,6 +458,13 @@ public partial class Soldier : CharacterBody2D
             {
                 // Escalier : on se place sur la marche, petite pause, puis changement d'étage.
                 if (to.Length() > 2f) vel = to.Normalized() * MoveSpeed * 0.7f;
+                else if (LiftCar.CabinAt(new Vector2I(wp3.X, wp3.Y)) != null)
+                {
+                    // Ascenseur : on demande l'étage où le trajet quitte la cabine, puis on se laisse porter.
+                    int j = _pathIdx;
+                    while (j + 1 < _path.Count && _path[j + 1].X == wp3.X && _path[j + 1].Y == wp3.Y) j++;
+                    if (_path[j].Z == Level) _pathIdx = j + 1; else LiftCar.Go(this, _path[j].Z);
+                }
                 else
                 {
                     _stairT += dt;

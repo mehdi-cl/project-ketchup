@@ -51,6 +51,8 @@ public partial class Main : Node2D
     private string _shotPath;
     private float _shotDelay = 4f, _time;
     private Soldier _walk; private Vector3I _walkGoal; private int _walkLast = -1;
+    // Test de l'ascenseur : passager, bâtiment, étape du scénario, appuis différés (--lift-go), pire image du trajet.
+    private Soldier _liftS; private BuildingInfo _liftB; private int _liftStep, _liftGo, _liftLast = -1; private float _liftT0, _liftWorst;
     private Dictionary<string, string> _args;
 
     private int _seed;
@@ -144,6 +146,7 @@ public partial class Main : Node2D
         _stream.LightAdded = RegisterLight;
         foreach (var child in _levels[0].Lights.GetChildren()) if (child is PointLight2D pl) RegisterLight(pl, 0);
         _grid_buildings = plan.Buildings;
+        LiftCar.Setup(plan.Buildings, _levels, _soldiers, _fx);
         _lowestTop = plan.Buildings.Count > 0 ? plan.Buildings.Min(b => b.Floors) - 1 : 0;
         GD.Print($"[Ketchup] instanciation : {Time.GetTicksMsec() - t0} ms");
         t0 = Time.GetTicksMsec();
@@ -395,10 +398,8 @@ public partial class Main : Node2D
                 var s = _soldiers.First(q => !q.IsPlayer);
                 s.FollowPlayer = false;
                 s.GlobalPosition = GameConst.CellCenter(cab);
-                var seq = new System.Text.StringBuilder("0");
-                for (int k = 0; k < 3; k++) { bool ok = s.UseStairs(true); seq.Append(ok ? $" > {s.Level}" : " > (refus)"); }
-                for (int k = 0; k < 4; k++) { bool ok = s.UseStairs(false); seq.Append(ok ? $" > {s.Level}" : " > (refus)"); }
-                GD.Print($"[Ketchup] ascenseur de {cb.Name} #{cb.Id} en {cab} (sous-sol : {cb.Basement}) : niveaux {seq}, aide « {s.StairHint()} »");
+                GD.Print($"[Ketchup] ascenseur de {cb.Name} #{cb.Id} en {cab} (sous-sol : {cb.Basement}, {cb.Floors} étages), aide « {s.StairHint()} »");
+                _liftS = s; _liftB = cb;
                 var path = new List<Vector3I>();
                 var from = GameConst.ToCell(_soldiers[0].GlobalPosition);
                 var room = cb.Rooms.First(r => r.Level == 12 && r.ModuleName != "Cage d'escalier" && r.ModuleName != "Ascenseur");
@@ -417,7 +418,22 @@ public partial class Main : Node2D
                 GD.Print($"[Ketchup] horde : {linked}/{parks} parkings reliés à la rue par le champ de flux");
                 GD.Print($"[Ketchup] ascenseur : trajet rue > étage 12 {(found ? "trouvé" : "INTROUVABLE")}, {path.Count} pas dont {inCab} dans la cabine");
             }
-            GetTree().CallDeferred(SceneTree.MethodName.Quit, 0);
+            if (cb == null) GetTree().CallDeferred(SceneTree.MethodName.Quit, 0);
+        }
+        if (_args.ContainsKey("tp-lift"))
+        {
+            // Test visuel : l'escouade est déposée dans la première cabine d'ascenseur ; --lift-go=n appuie n fois sur E
+            // (négatif : sur A) une seconde plus tard.
+            var b = plan.Buildings.Where(q => q.Cabin.X >= 0).OrderByDescending(q => q.Basement).Skip(_args.TryGetValue("cam-nth", out var nth5) && int.TryParse(nth5, out var ni5) ? ni5 : 0).FirstOrDefault();
+            if (b != null)
+            {
+                bool solo = _args.ContainsKey("lift-solo"); // le joueur seul en cabine, les autres sur le palier
+                for (int k = 0; k < _soldiers.Count; k++)
+                    _soldiers[k].GlobalPosition = solo ? (k == 0 ? new Vector2(b.Cabin.X * 16 + 9, b.Cabin.Y * 16 + 20) : new Vector2(b.Cabin.X * 16 - 40 + k * 14, b.Cabin.Y * 16 + 70))
+                        : new Vector2(b.Cabin.X * 16 + 9 + (k % 2) * 14, b.Cabin.Y * 16 + 10 + (k / 2 % 2) * 12);
+                if (_args.TryGetValue("lift-go", out var lg) && int.TryParse(lg, out var lgi)) _liftGo = lgi;
+                GD.Print($"[Ketchup] escouade dans la cabine de {b.Name} #{b.Id} en {b.Cabin} ({b.Floors} étages)");
+            }
         }
         if (_args.ContainsKey("test-ramp"))
         {
@@ -478,6 +494,12 @@ public partial class Main : Node2D
                 _walk = null;
             }
         }
+        if (_liftGo != 0 && _time > 1f)
+        {
+            for (int k = 0; k < Math.Abs(_liftGo); k++) _squad.Player?.UseStairs(_liftGo > 0);
+            _liftGo = 0;
+        }
+        if (_liftS != null) LiftTest(dt);
         UpdateViewLevel();
         StreamLevels();
         UpdateDoors(dt);
@@ -485,12 +507,75 @@ public partial class Main : Node2D
         UpdateElevation(dt);
         UpdateShells(dt);
         UpdateLevelCollision();
+        UpdateVision(dt);
 
         if (_shotPath != null && _time >= _shotDelay)
         {
             Screenshot(_shotPath);
             _shotPath = null;
             GetTree().Quit();
+        }
+    }
+
+    private VisionMask _vision;
+    private readonly List<Vector3I> _eyes = new();
+
+    /// <summary>On ne voit, dans les immeubles, que ce que l'escouade a sous les yeux (voir <see cref="VisionMask"/>).</summary>
+    private void UpdateVision(float dt)
+    {
+        _vision ??= new VisionMask(_grid, _levels);
+        _eyes.Clear();
+        foreach (var s in _soldiers)
+        {
+            if (!s.Alive) continue;
+            var c = GameConst.ToCell(s.GlobalPosition);
+            // Dans une cabine en marche, portes closes : on ne voit rien de l'étage (la cabine se dessine par-dessus le masque).
+            _eyes.Add(s.Ride != null ? new Vector3I(-1, -1, s.Level) : new Vector3I(c.X, c.Y, s.Level));
+        }
+        _vision.Update(dt, _squad.ViewLevel, _eyes, id => _shellAlpha == null || id >= _shellAlpha.Length || _shellAlpha[id] < 0.5f, !_args.ContainsKey("no-fog"));
+    }
+
+    /// <summary>Scénario --test-lift : trois appuis sur E, on attend l'arrivée au 3e ; puis quatre sur A, jusqu'en bas.
+    /// Le trajet doit être progressif (hauteur continue, étages franchis un à un), jamais instantané.</summary>
+    private void LiftTest(float dt)
+    {
+        var s = _liftS;
+        var car = LiftCar.Of(_liftB);
+        if (_liftStep is 1 or 3 && car != null && car.Moving) _liftWorst = Mathf.Max(_liftWorst, dt);
+        if (s.Level != _liftLast)
+        {
+            if (_liftLast >= 0 && Math.Abs(GameConst.Elev(s.Level) - GameConst.Elev(_liftLast)) > GameConst.GroundWall + 2) _liftStep = 99; // un saut
+            GD.Print($"[Ketchup] ascenseur t={_time - _liftT0:0.00}s : {GameConst.LevelName(s.Level)}, hauteur {s.StairLift:0.0}, vitesse {car?.Speed ?? 0:0}");
+            _liftLast = s.Level;
+        }
+        int low = _liftB.Basement ? GameConst.Basement : 0;
+        switch (_liftStep)
+        {
+            case 0:
+                if (_time < 0.6f) break;
+                _liftT0 = _time;
+                bool ok = true;
+                for (int k = 0; k < 3; k++) ok &= s.UseStairs(true);
+                GD.Print($"[Ketchup] ascenseur : 3 appuis sur E {(ok ? "acceptés" : "REFUSÉS")}, étage toujours {s.Level} (pas de téléportation : {s.Level == 0}), aide « {s.StairHint()} »");
+                _liftStep = ok && s.Level == 0 ? 1 : 99;
+                break;
+            case 1:
+                if (car == null || car.Busy || s.Level != 3) break;
+                GD.Print($"[Ketchup] ascenseur : arrivé à l'étage 3 en {_time - _liftT0:0.0}s, portes rouvertes, passager libre = {s.Ride == null}");
+                _liftT0 = _time;
+                for (int k = 0; k < 4; k++) s.UseStairs(false);
+                _liftStep = 3;
+                break;
+            case 3:
+                if (car == null || car.Busy || s.Level != low) break;
+                GD.Print($"[Ketchup] ascenseur : redescendu ({GameConst.LevelName(s.Level)}) en {_time - _liftT0:0.0}s — RÉUSSI, pire image en route {_liftWorst * 1000:0} ms");
+                _liftS = null; GetTree().Quit();
+                return;
+        }
+        if (_liftStep == 99 || _time > 60f)
+        {
+            GD.Print($"[Ketchup] ascenseur : ÉCHEC (étape {_liftStep}, {GameConst.LevelName(s.Level)}, t={_time:0.0}s)");
+            _liftS = null; GetTree().Quit();
         }
     }
 
@@ -594,6 +679,19 @@ public partial class Main : Node2D
             var c = GameConst.ToCell(s.GlobalPosition);
             int b = _stream.BuildingAt(c.X, c.Y);
             _stream.Ensure(b, s.Level);
+        }
+        // Ascenseur : dès la fermeture des portes, on charge les étages du trajet, un par image, pour qu'ils défilent sans à-coup.
+        foreach (var car in LiftCar.Active)
+        {
+            if (!car.Busy || car.Level == car.Target) continue;
+            bool up = GameConst.Elev(car.Target) > GameConst.Elev(car.Level);
+            bool loaded = false;
+            for (int l = car.Level, n = 0; l != car.Target && l >= 0 && n < 12 && !loaded; n++)
+            {
+                l = up ? GameConst.Above(l) : GameConst.Below(l);
+                if (l > 0) loaded = _stream.Ensure(car.Building.Id, l);
+            }
+            if (loaded) return;
         }
         int view = _squad.ViewLevel;
         if (view == 0 || view == GameConst.Basement) return; // le sous-sol se charge quand un soldat y descend
@@ -736,6 +834,7 @@ public partial class Main : Node2D
         foreach (var d in _grid.Doors)
         {
             if (d.State == StructState.Destroyed || d.Boarded || !IsInstanceValid(d)) continue;
+            if (d.Variant == StructVariant.Elevator && LiftCar.HoldsDoor(d.Cell)) { d.SetOpen(false); continue; } // cabine en route
             var c = GameConst.CellCenter(d.Cell);
             float best = float.MaxValue;
             foreach (var s in _soldiers)
