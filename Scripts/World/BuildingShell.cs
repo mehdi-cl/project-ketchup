@@ -144,6 +144,18 @@ void fragment() {
                 int d = dg[cy * w + cx];
                 if (d == 1) { if (Foot(cx + 1, cy + 1) ? lx + ly < 15 : lx + ly > 16) continue; mask[py * pw + px] = true; continue; }
                 if (d == 2) { if (Foot(cx - 1, cy + 1) ? lx - ly > 1 : ly - lx > 1) continue; mask[py * pw + px] = true; continue; }
+                // Cellule d'angle au bout d'un pan coupé : le toit file en biais de la pointe de la diagonale jusqu'au nu
+                // du mur droit, au lieu de faire un décrochement.
+                bool joined = false, keepPx = true;
+                for (int q = 0; q < 4 && !joined; q++)
+                {
+                    int ex = (q & 1) == 0 ? 1 : -1, ey = (q & 2) == 0 ? 1 : -1;   // l'angle rogné est du côté (−ex, −ey)
+                    if (Foot(cx - ex, cy) || Foot(cx, cy - ey)) continue;
+                    float u = ex > 0 ? lx : 15 - lx, v = ey > 0 ? ly : 15 - ly;
+                    if ((uint)(cx + ex) < (uint)w && (uint)(cy - ey) < (uint)h && dg[(cy - ey) * w + cx + ex] != 0) { joined = true; keepPx = u >= 16f - 0.625f * (v + 1); }
+                    else if ((uint)(cx - ex) < (uint)w && (uint)(cy + ey) < (uint)h && dg[(cy + ey) * w + cx - ex] != 0) { joined = true; keepPx = v >= 16f - 0.625f * (u + 1); }
+                }
+                if (joined) { mask[py * pw + px] = keepPx; continue; }
                 int sx = lx < In0 ? -1 : lx > In1 ? 1 : 0, sy = ly < In0 ? -1 : ly > In1 ? 1 : 0;
                 if (sx != 0 && !Foot(cx + sx, cy)) continue;
                 if (sy != 0 && !Foot(cx, cy + sy)) continue;

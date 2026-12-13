@@ -111,14 +111,42 @@ public sealed class BuildingGenerator
             _rng = new Rng(unchecked(P.Seed * 7919 + id * 131 + (lvl == 0 ? 0 : 1 + (lvl - 1) / 8)));
             if (lvl == 0 && floors > 1)
             {
-                ChooseCore();
                 // Parking souterrain sous les grands immeubles : la cage y descend, une rampe y mène depuis la rue.
-                _base = HasCore && type != BuildingType.Shop && cells.Count >= 150;
+                // La rampe est exigeante (un pan de façade droit, de la profondeur) : on la place d'abord, la cage
+                // s'installe ensuite autour. Si la cage n'y trouve plus sa place, on renonce à la rampe.
+                bool want = type != BuildingType.Shop && cells.Count >= 150;
+                ChooseCore();
+                if (want && HasCore) ChooseRamp();
+                if (want && HasCore && _rx < 0)
+                {
+                    // Aucune rampe ne tient autour de la cage : second essai, la rampe d'abord et la cage autour d'elle.
+                    // On ne le garde que si la cage retrouve une place ; sinon on revient à la cage d'origine, sans rampe.
+                    var clean = (byte[])_code.Clone();
+                    var (scx, scy, scw, scab) = (_cx, _cy, _cw, _cabin);
+                    var sMask = (bool[])_coreMask.Clone(); var sKeep = (bool[])_keep.Clone();
+                    _cx = -1; Array.Clear(_coreMask); Array.Clear(_keep);
+                    ChooseRamp();
+                    if (_rx >= 0)
+                    {
+                        StampRamp();
+                        for (int k = 1; k <= 2; k++)   // le pied de rampe (dégagé au sous-sol) reste hors de la cage
+                            for (int a = -1; a <= Wd + 2; a++) { var (x, y) = RC(a, RampLen + k); if (C(x, y) == Floor) _code[L(x, y)] = Stair; }
+                        ChooseCore();
+                        _code = clean;
+                    }
+                    if (!HasCore)
+                    {
+                        _rx = -1; Array.Clear(_rampMask);
+                        (_cx, _cy, _cw, _cabin) = (scx, scy, scw, scab);
+                        _coreMask = sMask; _keep = sKeep;
+                    }
+                }
+                _base = want && HasCore;
             }
             _elev.Clear();
-            if (HasCore) StampCore(floors);
-            if (lvl == 0 && _base) ChooseRamp();
+            // La rampe d'abord : la porte du palier se choisit en voyant ses voiles, jamais contre eux.
             if (_rx >= 0 && (lvl == 0 || lvl == B)) StampRamp();
+            if (HasCore) StampCore(floors);
             int roomCount;
             if (lvl == B) roomCount = FloodRooms(); // plateau libre : ni cloisons, ni fenêtres
             else
@@ -132,6 +160,7 @@ public sealed class BuildingGenerator
                 Windows(type);
                 if (lvl == 0 && floors > 1 && !HasCore) ChooseStairs();
                 ChamferRooms();
+                if (RepairFloor()) roomCount = FloodRooms();
             }
             _rng = mainRng;
             if (lvl == 0) NeonSigns(type);
@@ -142,7 +171,7 @@ public sealed class BuildingGenerator
             GroundUnderWalls();
         }
         info.Basement = _base;
-        if (_rx >= 0) { var (tx, ty) = RC(1, 0); info.Ramp = new Vector2I(tx + _x0, ty + _y0); info.RampDir = new Vector2I(_rox, _roy); }
+        if (_rx >= 0) { var (tx, ty) = RC(1, 0); info.Ramp = new Vector2I(tx + _x0, ty + _y0); info.RampDir = new Vector2I(_rox, _roy); info.RampLen = RampLen; info.RampWidth = Wd; }
         info.MainDoor = new Vector2I(mainDoor.X + _x0, mainDoor.Y + _y0);
         if (_stairL.X >= 0) info.Stairs = new Vector2I(_stairL.X + _x0, _stairL.Y + _y0);
         if (HasCore) info.Stairs = new Vector2I(_cx + 1 + _x0, _cy + 2 + _y0);
@@ -192,8 +221,91 @@ public sealed class BuildingGenerator
     /// Angles de pièce en pan coupé : dans les grandes pièces, un coin sur trois est fermé par une cloison oblique.
     /// Jamais près d'une porte ou d'une fenêtre, jamais dans un couloir.
     /// </summary>
+    /// <summary>Nombre de cellules de plancher joignables de proche en proche (portes et volées comprises) depuis la première.</summary>
+    private int FloorReach()
+    {
+        int start = Array.IndexOf(_code, Floor);
+        if (start < 0) return 0;
+        var seen = new bool[_code.Length];
+        var q = new Queue<int>();
+        q.Enqueue(start); seen[start] = true;
+        int count = 0;
+        while (q.Count > 0)
+        {
+            int k = q.Dequeue();
+            if (_code[k] == Floor) count++;
+            foreach (var (dx, dy) in Dirs4)
+            {
+                int nx = k % _w + dx, ny = k / _w + dy;
+                if (!(C(nx, ny) is Floor or IntDoor or ExtDoor or Stair) || seen[L(nx, ny)]) continue;
+                seen[L(nx, ny)] = true; q.Enqueue(L(nx, ny));
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// Dernier filet : cage, cloisons et pans coupés peuvent, combinés, enclaver un morceau d'étage (une cloison posée
+    /// contre le mur de la cage, par exemple). Tant que le plancher n'est pas d'un seul tenant, on perce les cloisons
+    /// par le plus court chemin entre le morceau principal et un morceau isolé. Vrai si quelque chose a été percé.
+    /// </summary>
+    private bool RepairFloor()
+    {
+        bool changed = false;
+        bool Walk(byte c) => c is Floor or IntDoor or ExtDoor or Stair;
+        for (int pass = 0; pass < 8; pass++)
+        {
+            var comp = new int[_code.Length];
+            var sizes = new List<int>();
+            var q = new Queue<int>();
+            for (int i = 0; i < _code.Length; i++)
+            {
+                if (comp[i] != 0 || !Walk(_code[i])) continue;
+                int id = sizes.Count + 1, n = 0;
+                comp[i] = id; q.Enqueue(i);
+                while (q.Count > 0)
+                {
+                    int k = q.Dequeue(); n++;
+                    foreach (var (dx, dy) in Dirs4)
+                    {
+                        int nx = k % _w + dx, ny = k / _w + dy;
+                        if (!Walk(C(nx, ny)) || comp[L(nx, ny)] != 0) continue;
+                        comp[L(nx, ny)] = id; q.Enqueue(L(nx, ny));
+                    }
+                }
+                sizes.Add(n);
+            }
+            if (sizes.Count <= 1) break;
+            int main = sizes.IndexOf(sizes.Max()) + 1;
+            // Parcours en largeur depuis le morceau principal, à travers les cloisons perçables, jusqu'à un autre morceau.
+            var from = new int[_code.Length];
+            Array.Fill(from, -2);
+            for (int i = 0; i < _code.Length; i++) if (comp[i] == main) { from[i] = -1; q.Enqueue(i); }
+            int hit = -1;
+            while (q.Count > 0 && hit < 0)
+            {
+                int k = q.Dequeue();
+                foreach (var (dx, dy) in Dirs4)
+                {
+                    int nx = k % _w + dx, ny = k / _w + dy;
+                    byte c = C(nx, ny);
+                    if (c == Out || from[L(nx, ny)] != -2) continue;
+                    int j = L(nx, ny);
+                    if (Walk(c)) { from[j] = k; hit = j; break; }
+                    if (!(c is IntWall or IDiagUp or IDiagDn) || Masked(j)) continue;
+                    from[j] = k; q.Enqueue(j);
+                }
+            }
+            q.Clear();
+            if (hit < 0) break;
+            for (int k = from[hit]; k >= 0 && comp[k] != main; k = from[k]) { _code[k] = Floor; changed = true; }
+        }
+        return changed;
+    }
+
     private void ChamferRooms()
     {
+        int reach = FloorReach();
         var size = new Dictionary<int, int>();
         for (int i = 0; i < _room.Length; i++) if (_room[i] >= 0 && _code[i] == Floor) size[_room[i]] = size.GetValueOrDefault(_room[i]) + 1;
         bool Solid(int x, int y) => C(x, y) is IntWall or ExtWall;
@@ -216,6 +328,9 @@ public sealed class BuildingGenerator
                     _code[L(x, y)] = IntWall;
                     _code[L(x + sx, y)] = code;
                     _code[L(x, y + sy)] = code;
+                    // Le pan coupé ne doit jamais boucher un passage : s'il isole un morceau de l'étage, on y renonce.
+                    if (FloorReach() < reach - 3) { _code[L(x, y)] = Floor; _code[L(x + sx, y)] = Floor; _code[L(x, y + sy)] = Floor; continue; }
+                    reach -= 3;
                     break;
                 }
             }
@@ -858,7 +973,9 @@ public sealed class BuildingGenerator
                 P.Props.Add(new PropSpec { Id = "parapet", Cell = new Vector2I(px + _x0, py + _y0), Level = 0 });
                 P.PropBlock[pi] = 1; P.Reserved[pi] = true;
             }
-        P.Lights.Add(new LightSpec { Pos = Mid(0) + outv * 10, Level = 0, Color = neon, Energy = 0.9f, Radius = 85f }); // la nappe de lumière sur le seuil
+        // La nappe de lumière sur le seuil : un faisceau net (ombres des montants) et un halo plus large sur le trottoir.
+        P.Lights.Add(new LightSpec { Pos = Mid(0) - outv * 4, Level = 0, Color = neon, Energy = 2.0f, Radius = 150f, Shadow = true });
+        P.Lights.Add(new LightSpec { Pos = Mid(0) + outv * 22, Level = 0, Color = neon, Energy = 1.1f, Radius = 110f });
         // Porte basculante, relevée : on entre sous son tablier.
         P.Props.Add(new PropSpec { Id = (_roy != 0 ? "garage_open" : "garage_open_side") + Wd, Cell = new Vector2I(minX + _x0 + (_rox > 0 ? RampLen : _rox < 0 ? -1 : 0), minY + _y0 + (_roy > 0 ? RampLen : _roy < 0 ? -1 : 0)), Level = 0, FlipH = _rox < 0 });
         for (int a = 1; a <= Wd; a++)

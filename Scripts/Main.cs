@@ -296,8 +296,14 @@ public partial class Main : Node2D
             {
                 int top = b.Floors - 1;
                 var room = b.Rooms.LastOrDefault(r => r.Level == top);
-                var goal = room?.Cells.FirstOrDefault(c => !_grid.SoldierNavSolid(c.X, c.Y, top)) ?? Vector2I.Zero;
-                bool ok = room != null && pathfinder.FindPath(new Vector3I(from.X, from.Y, 0), new Vector3I(goal.X, goal.Y, top), path, 400000);
+                // Un coin de pièce peut être pris derrière un meuble : il suffit qu'une cellule libre de la pièce soit joignable.
+                var goal = Vector2I.Zero; bool ok = false;
+                if (room != null)
+                    foreach (var gc in room.Cells.Where(c => !_grid.SoldierNavSolid(c.X, c.Y, top)).Take(4))
+                    {
+                        goal = gc;
+                        if (ok = pathfinder.FindPath(new Vector3I(from.X, from.Y, 0), new Vector3I(gc.X, gc.Y, top), path, 400000)) break;
+                    }
                 GD.Print($"[Ketchup] montée {b.Name} #{b.Id} ({b.Floors} étages) : {(ok ? "OK" : "ÉCHEC")}, {path.Count} pas");
                 if (ok) continue;
                 // Diagnostic : dernier étage atteignable, et nombre de pièces de l'étage suivant qu'on ne peut pas rejoindre.
@@ -323,18 +329,20 @@ public partial class Main : Node2D
                     int oi = _grid.Idx(oc.X, oc.Y, 0);
                     GD.Print($"[plan] voisin {oc} bât={_grid.BuildingId[oi]} solide={_grid.SoldierNavSolid(oc.X, oc.Y, 0)} prop={_grid.PropBlock[oi]} sol={_grid.GroundFam[oi]} struct={_grid.Structs[oi]?.Kind} ; porte solide={_grid.SoldierNavSolid(b.MainDoor.X, b.MainDoor.Y, 0)}");
                 }
-                int bx0 = b.Cells.Min(c => c.X) - 1, bx1 = b.Cells.Max(c => c.X) + 1, by0 = b.Cells.Min(c => c.Y) - 1, by1 = b.Cells.Max(c => c.Y) + 1;
+                int bx0 = Math.Max(0, b.Cells.Min(c => c.X) - 3), bx1 = Math.Min(_grid.W - 1, b.Cells.Max(c => c.X) + 3), by0 = Math.Max(0, b.Cells.Min(c => c.Y) - 3), by1 = Math.Min(_grid.H - 1, b.Cells.Max(c => c.Y) + 3);
+                foreach (int pl in new[] { Math.Max(0, reach), dl }.Distinct())
                 for (int y = by0; y <= by1; y++)
                 {
+                    int dlv = pl;
                     var sb = new System.Text.StringBuilder("[plan] ");
                     for (int x = bx0; x <= bx1; x++)
                     {
-                        int gi = _grid.Idx(x, y, dl);
+                        int gi = _grid.Idx(x, y, dlv);
                         var st = _grid.Structs[gi];
-                        char ch = _grid.BuildingId[gi] != b.Id ? ' ' : _grid.Flight[gi] != 0 ? (char)('0' + _grid.Flight[gi]) : st != null ? (st.Kind == StructKind.Door ? 'D' : st.Kind == StructKind.Window ? 'W' : '#') : _grid.PropBlock[gi] != 0 ? 'p' : '.';
+                        char ch = _grid.BuildingId[gi] != b.Id ? (dlv != 0 ? ' ' : _grid.BuildingId[gi] >= 0 ? 'B' : _grid.SoldierNavSolid(x, y, 0) ? 'x' : plan.IsRoad(x, y) ? '=' : ',') : _grid.Flight[gi] != 0 ? (char)('0' + _grid.Flight[gi]) : st != null ? (st.Kind == StructKind.Door ? 'D' : st.Kind == StructKind.Window ? 'W' : '#') : _grid.PropBlock[gi] != 0 ? 'p' : '.';
                         sb.Append(ch);
                     }
-                    GD.Print(sb.ToString() + $"  (étage {dl})");
+                    GD.Print(sb.ToString() + $"  (étage {dlv})");
                 }
             }
             // Sous-sols : le parking est-il joignable depuis la rue (par la rampe ou par la cage) ?
@@ -347,10 +355,68 @@ public partial class Main : Node2D
                 bool ok = pathfinder.FindPath(new Vector3I(from.X, from.Y, 0), new Vector3I(goal.X, goal.Y, GameConst.Basement), path, 400000);
                 bool viaRamp = ok && b.Ramp.X >= 0 && path.Any(p => p.Z == 0 && p.X == b.Ramp.X && p.Y == b.Ramp.Y);
                 if (ok) okb++;
+                if (!ok)
+                {
+                    int qx0 = b.Cells.Min(c => c.X) - 1, qx1 = b.Cells.Max(c => c.X) + 1, qy0 = b.Cells.Min(c => c.Y) - 1, qy1 = b.Cells.Max(c => c.Y) + 1;
+                    foreach (int pl in new[] { 0, GameConst.Basement })
+                        for (int y = qy0; y <= qy1; y++)
+                        {
+                            var sb = new System.Text.StringBuilder("[plan] ");
+                            for (int x = qx0; x <= qx1; x++)
+                            {
+                                int gi = _grid.Idx(x, y, pl);
+                                var st = _grid.Structs[gi];
+                                sb.Append(_grid.BuildingId[gi] != b.Id ? ' ' : _grid.Flight[gi] != 0 ? (char)('0' + _grid.Flight[gi]) : st != null ? (st.Kind == StructKind.Door ? 'D' : st.Kind == StructKind.Window ? 'W' : '#') : _grid.PropBlock[gi] != 0 ? 'p' : _grid.BaseLink[y * _grid.W + x] != 0 ? 'L' : '.');
+                            }
+                            GD.Print(sb.ToString() + $"  (niveau {pl}, objectif {goal})");
+                        }
+                }
                 GD.Print($"[Ketchup] sous-sol {b.Name} #{b.Id} : {(ok ? "OK" : "ÉCHEC")}, {path.Count} pas, rampe {(b.Ramp.X < 0 ? "absente" : (viaRamp ? "empruntée " : "présente ") + b.RampDir)}");
             }
             GD.Print($"[Ketchup] sous-sols : {okb}/{nb} joignables, {ramps} rampes");
             GD.Print("[Ketchup] montée : fin du test");
+            GetTree().CallDeferred(SceneTree.MethodName.Quit, 0);
+        }
+        if (_args.ContainsKey("test-lift"))
+        {
+            // Test : la cabine d'ascenseur fait-elle monter et descendre (touches E / A) ? Et un trajet calculé la prend-il ?
+            Vector2I cab = new(-1, -1); BuildingInfo cb = null;
+            foreach (var b in plan.Buildings)
+            {
+                foreach (var c in b.Cells)
+                    if (c.X + 1 < plan.W && c.Y + 1 < plan.H && _grid.StairUp[_grid.Idx(c.X, c.Y, 0)] != 0 && _grid.StairUp[_grid.Idx(c.X + 1, c.Y, 0)] != 0
+                        && _grid.StairUp[_grid.Idx(c.X, c.Y + 1, 0)] != 0 && _grid.StairUp[_grid.Idx(c.X + 1, c.Y + 1, 0)] != 0 && _grid.Flight[_grid.Idx(c.X, c.Y, 0)] == 0)
+                    { cab = c; cb = b; break; }
+                if (cb != null && cb.Basement) break;
+            }
+            if (cb == null) GD.Print("[Ketchup] ascenseur : aucune cabine dans cette ville");
+            else
+            {
+                var s = _soldiers.First(q => !q.IsPlayer);
+                s.FollowPlayer = false;
+                s.GlobalPosition = GameConst.CellCenter(cab);
+                var seq = new System.Text.StringBuilder("0");
+                for (int k = 0; k < 3; k++) { bool ok = s.UseStairs(true); seq.Append(ok ? $" > {s.Level}" : " > (refus)"); }
+                for (int k = 0; k < 4; k++) { bool ok = s.UseStairs(false); seq.Append(ok ? $" > {s.Level}" : " > (refus)"); }
+                GD.Print($"[Ketchup] ascenseur de {cb.Name} #{cb.Id} en {cab} (sous-sol : {cb.Basement}) : niveaux {seq}, aide « {s.StairHint()} »");
+                var path = new List<Vector3I>();
+                var from = GameConst.ToCell(_soldiers[0].GlobalPosition);
+                var room = cb.Rooms.First(r => r.Level == 12 && r.ModuleName != "Cage d'escalier" && r.ModuleName != "Ascenseur");
+                var goal = room.Cells.First(c => !_grid.SoldierNavSolid(c.X, c.Y, 12));
+                bool found = pathfinder.FindPath(new Vector3I(from.X, from.Y, 0), new Vector3I(goal.X, goal.Y, 12), path, 400000);
+                int inCab = path.Count(p => p.X >= cab.X && p.X <= cab.X + 1 && p.Y >= cab.Y && p.Y <= cab.Y + 1);
+                // Horde : depuis les parkings, le champ de flux mène-t-il jusqu'à l'escouade restée dans la rue ?
+                int parks = 0, linked = 0;
+                foreach (var pb in plan.Buildings.Where(q => q.Basement))
+                {
+                    var park = pb.Rooms.Where(r => r.Level == GameConst.Basement).OrderByDescending(r => r.Cells.Count).First();
+                    var pc = park.Cells.First(c => !_grid.ZombieSolid(c.X, c.Y, GameConst.Basement));
+                    parks++;
+                    if (_horde.Flow.Dist[_grid.Idx(pc.X, pc.Y, GameConst.Basement)] != FlowField.Unreachable) linked++;
+                }
+                GD.Print($"[Ketchup] horde : {linked}/{parks} parkings reliés à la rue par le champ de flux");
+                GD.Print($"[Ketchup] ascenseur : trajet rue > étage 12 {(found ? "trouvé" : "INTROUVABLE")}, {path.Count} pas dont {inCab} dans la cabine");
+            }
             GetTree().CallDeferred(SceneTree.MethodName.Quit, 0);
         }
         if (_args.ContainsKey("test-ramp"))
@@ -641,6 +707,21 @@ public partial class Main : Node2D
                     _cut.Add(st);
                 }
         }
+        // Rampe est-ouest : les cloisons situées juste devant elle (au sud) la cacheraient. Dès que l'immeuble est vu en
+        // coupe (un soldat dedans ou derrière), on les rabat aussi : la trémie se lit d'un bout à l'autre.
+        if (_squad.ViewLevel == 0 && _shellAlpha != null)
+            foreach (var b in _grid_buildings)
+            {
+                if (b.Ramp.X < 0 || b.RampDir.Y != 0 || _shellAlpha[b.Id] > 0.5f) continue;
+                int xa = b.Ramp.X - b.RampDir.X, xb = b.Ramp.X - b.RampDir.X * b.RampLen;
+                int y0 = b.Ramp.Y + b.RampWidth, rows = Mathf.CeilToInt((GameConst.GroundWall + 2) * GameConst.Up / 16f);
+                for (int y = y0; y <= y0 + rows; y++)
+                    for (int x = Math.Min(xa, xb) - 1; x <= Math.Max(xa, xb) + 1; x++)
+                    {
+                        var st = _grid.StructAt(x, y, 0);
+                        if (st != null && (st.IsDiag || (st.ShapeMask >= 0 && StructureArt.StandsUp(st.ShapeMask)))) _cut.Add(st);
+                    }
+            }
         foreach (var st in _cut) if (IsInstanceValid(st)) st.SetCut(true);
         foreach (var st in _cutPrev) if (!_cut.Contains(st) && IsInstanceValid(st)) st.SetCut(false);
     }

@@ -29,12 +29,13 @@ public sealed class FlowField
     public double LastComputeMs { get; private set; }
 
     private Task<(int[] dist, byte[] dir, double ms)> _job;
-    private readonly byte[] _stairs;
+    private readonly byte[] _stairs, _link;
 
-    public FlowField(int w, int h, int levels, byte[] stairUp)
+    public FlowField(int w, int h, int levels, byte[] stairUp, byte[] baseLink)
     {
         W = w; H = h; L = levels; Plane = w * h;
         _stairs = stairUp; // escaliers fixes : partagé en lecture seule
+        _link = baseLink;  // liaisons sous-sol / rez-de-chaussée (rampes, cage, cabine)
         Dist = new int[Plane * L];
         Dir = new byte[Plane * L];
         Array.Fill(Dist, Unreachable);
@@ -50,8 +51,8 @@ public sealed class FlowField
         var snap = (byte[])cost.Clone();
         var tg = targets.ToArray();
         int w = W, h = H, l = L;
-        var stairs = _stairs;
-        _job = Task.Run(() => Compute(w, h, l, snap, stairs, tg));
+        var stairs = _stairs; var link = _link;
+        _job = Task.Run(() => Compute(w, h, l, snap, stairs, link, tg));
         return true;
     }
 
@@ -73,12 +74,14 @@ public sealed class FlowField
     /// <summary>Calcul synchrone (utilisé au démarrage).</summary>
     public void ComputeNow(byte[] cost, List<int> targets)
     {
-        var (d, dir, ms) = Compute(W, H, L, (byte[])cost.Clone(), _stairs, targets.ToArray());
+        var (d, dir, ms) = Compute(W, H, L, (byte[])cost.Clone(), _stairs, _link, targets.ToArray());
         Dist = d; Dir = dir; LastComputeMs = ms; Ready = true; Generation++;
     }
 
-    private static (int[], byte[], double) Compute(int w, int h, int levels, byte[] cost, byte[] stairs, int[] targets)
+    private static (int[], byte[], double) Compute(int w, int h, int levels, byte[] cost, byte[] stairs, byte[] link, int[] targets)
     {
+        // Le sous-sol est rangé en fin de grille mais se trouve sous le niveau 0 : ses liaisons passent par « link ».
+        int B = levels > GameConst.Basement ? GameConst.Basement : -1;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         int plane = w * h, n = plane * levels;
         var dist = new int[n];
@@ -109,8 +112,10 @@ public sealed class FlowField
                 if (nd < dist[ni]) { dist[ni] = nd; pq.Enqueue(ni, nd); }
             }
             // arêtes verticales (escaliers)
-            if (l + 1 < levels && stairs[c] != 0) Vertical(c + plane, d, cost, dist, pq);
+            if (l == B) { if (link[rem] != 0) Vertical(rem, d, cost, dist, pq); continue; }
+            if (l + 1 < levels && l + 1 != B && stairs[c] != 0) Vertical(c + plane, d, cost, dist, pq);
             if (l > 0 && stairs[c - plane] != 0) Vertical(c - plane, d, cost, dist, pq);
+            if (l == 0 && B > 0 && link[rem] != 0) Vertical(B * plane + rem, d, cost, dist, pq);
         }
         for (int c = 0; c < n; c++)
         {
@@ -125,8 +130,10 @@ public sealed class FlowField
                 int v = dist[lo + ny * w + nx];
                 if (v < best) { best = v; bd = (byte)k; }
             }
-            if (l + 1 < levels && stairs[c] != 0 && dist[c + plane] < best) { best = dist[c + plane]; bd = Up; }
+            if (l == B) { if (link[rem] != 0 && dist[rem] < best) { best = dist[rem]; bd = Up; } dir[c] = bd; continue; }
+            if (l + 1 < levels && l + 1 != B && stairs[c] != 0 && dist[c + plane] < best) { best = dist[c + plane]; bd = Up; }
             if (l > 0 && stairs[c - plane] != 0 && dist[c - plane] < best) { best = dist[c - plane]; bd = Down; }
+            if (l == 0 && B > 0 && link[rem] != 0 && dist[B * plane + rem] < best) { best = dist[B * plane + rem]; bd = Down; }
             dir[c] = bd;
         }
         return (dist, dir, sw.Elapsed.TotalMilliseconds);

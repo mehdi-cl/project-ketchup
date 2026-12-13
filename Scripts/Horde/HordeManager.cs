@@ -86,7 +86,7 @@ public partial class HordeManager : Node2D
         _rng = new Rng(seed ^ 0x2B0B);
         _head = new int[Plane * Lv];
         _next = new int[_z.Length];
-        Flow = new FlowField(W, H, Lv, grid.StairUp);
+        Flow = new FlowField(W, H, Lv, grid.StairUp, grid.BaseLink);
         ProcessPhysicsPriority = -10; // avant les soldats : le Spatial Hash est à jour quand ils tirent
 
         var quad = DecalLayer.Quad(CharacterArt.CellW, CharacterArt.CellH, -CharacterArt.CellW / 2f, -CharacterArt.FeetY);
@@ -428,8 +428,8 @@ public partial class HordeManager : Node2D
                 if (z.ClimbT >= ClimbTime * (z.Crawler ? 2.5f : 1f))
                 {
                     z.ClimbT = 0;
-                    int nl = fdir == FlowField.Up ? lv + 1 : lv - 1;
-                    if (!_g.ZombieSolid(cx, cy, nl)) z.Level = (byte)nl;
+                    int nl = fdir == FlowField.Up ? GameConst.Above(lv) : GameConst.Below(lv);
+                    if (nl >= 0 && !_g.ZombieSolid(cx, cy, nl)) z.Level = (byte)nl;
                 }
             }
             else

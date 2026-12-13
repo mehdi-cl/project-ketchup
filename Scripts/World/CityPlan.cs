@@ -74,6 +74,8 @@ public sealed class BuildingInfo
     public Vector2I Ramp = new(-1, -1);
     /// <summary>Direction de la rue depuis ce seuil.</summary>
     public Vector2I RampDir;
+    /// <summary>Longueur et largeur de la rampe, en cellules.</summary>
+    public int RampLen, RampWidth;
     public string Name => Type switch
     {
         BuildingType.Hospital => "Hôpital",
